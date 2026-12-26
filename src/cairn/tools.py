@@ -51,6 +51,38 @@ def calculate_sla_rate(
         "page_on_call": error_rate_pct > threshold_pct,
     }
 
+@tool
+def summarize_http_log(filename: str) -> dict:
+    """Count total requests and HTTP status codes in a log file inside logs/.
+
+    Returns a dictionary with keys: total_requests (int) and counts (dict mapping
+    status code strings such as "503" and "504" to integer counts).
+
+    Args:
+        filename: Name of the log file inside logs/, such as "http.log".
+    """
+    log_dir = Path("logs").resolve()
+    path = (log_dir / filename).resolve()
+    if path.parent != log_dir:
+        return {"error": "Access denied: filename must stay inside logs/."}
+    if not path.exists():
+        return {"error": f"logs/{filename} not found."}
+
+    counts = {}
+    total_requests = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        code = line.split()[-1]
+        total_requests += 1
+        counts[code] = counts.get(code, 0) + 1
+
+    return {
+        "total_requests": total_requests,
+        "counts": counts,
+    }
+
 if __name__ == "__main__":
     print("name:", search_runbook.name)
     print("description:", search_runbook.description)
