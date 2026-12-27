@@ -1,5 +1,8 @@
 from pathlib import Path
 from smolagents import tool
+import yaml
+from drain3 import TemplateMiner
+from drain3.template_miner_config import TemplateMinerConfig
 @tool
 def search_runbook(query: str) -> str:
     """Search the local HTTP 5xx incident runbook. Always call this BEFORE
@@ -74,13 +77,79 @@ def summarize_http_log(filename: str) -> dict:
         line = line.strip()
         if not line:
             continue
-        code = line.split()[-1]
+        parts = line.split()
+        if len(parts) < 4 or not parts[3].isdigit():
+            continue
+        code = parts[3]
         total_requests += 1
         counts[code] = counts.get(code, 0) + 1
 
     return {
         "total_requests": total_requests,
         "counts": counts,
+    }
+
+def load_sla_policy(policy_path: str = "policy/sla.yaml") -> dict:
+    """Load structured SLA and warning thresholds from YAML."""
+    path = Path(policy_path)
+    if not path.exists():
+        return {"error": f"{policy_path} not found."}
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+@tool
+def cluster_log_errors(filename: str, top_k: int = 8) -> dict:
+    """Cluster HTTP 5xx log lines inside logs/ into deduplicated Drain3 templates.
+
+    Returns a dictionary with filename, total_errors, cluster_count, and top_clusters
+    (sorted highest count first, each with cluster_id, count, and template).
+
+    Args:
+        filename: Name of the log file inside logs/, such as "outage_db_pool.log".
+        top_k: Maximum number of top error templates to return.
+    """
+    log_dir = Path("logs").resolve()
+    path = (log_dir / filename).resolve()
+    if path.parent != log_dir:
+        return {"error": "Access denied: filename must stay inside logs/."}
+    if not path.exists():
+        return {"error": f"logs/{filename} not found."}
+
+    config = TemplateMinerConfig()
+    config.drain_sim_th = 0.5
+    config.drain_depth = 4
+    config.profiling_enabled = False
+    # persistence_handler=None keeps each run in-memory so logs never bleed together.
+    miner = TemplateMiner(persistence_handler=None, config=config)
+
+    total_errors = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts = line.strip().split()
+        if len(parts) < 4 or not parts[3].isdigit():
+            continue
+        code = int(parts[3])
+        if code < 500:
+            continue
+
+        method, endpoint = parts[1], parts[2]
+        message = " ".join(parts[6:]) if len(parts) > 6 else ""
+        cleaned = f"{method} {endpoint} {code} {message}".strip()
+        total_errors += 1
+        miner.add_log_message(cleaned)
+
+    clusters = sorted(miner.drain.clusters, key=lambda c: c.size, reverse=True)
+    return {
+        "filename": filename,
+        "total_errors": total_errors,
+        "cluster_count": len(clusters),
+        "top_clusters": [
+            {
+                "cluster_id": c.cluster_id,
+                "count": c.size,
+                "template": c.get_template(),
+            }
+            for c in clusters[:top_k]
+        ],
     }
 
 if __name__ == "__main__":

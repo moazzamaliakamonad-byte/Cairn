@@ -1,0 +1,7 @@
+service: payments-api
+window: 24h
+sla:
+  counted_status_codes: ["503", "504"]
+  threshold_pct: 0.10
+alerts:
+  non_sla_5xx_warn_pct: 0.50

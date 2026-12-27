@@ -1,2 +1,5 @@
 smolagents[openai]
 ddgs
+pyyaml
+drain3
+pytest
